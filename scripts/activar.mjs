@@ -20,4 +20,4 @@ fs.writeFileSync(file, JSON.stringify(st, null, 2));
 console.log(`Harness activado en la sesión ${sid.slice(0, 8)}: límite ${st.limit ?? 250000} tokens, máx. ${st.maxGen ?? 5} generaciones.` +
   (head ? '' : ' AVISO: esta carpeta no es un repo git con commits; el freno "sin avance" detendrá la sesión al llegar al límite.') +
   ' Para apagarlo: borra .claude/harness.local.json.' +
-  ' Para trabajar con agentes por separado (subagentes), escribe /harness:orquestador-agentes <objetivo> (solo la lanza el usuario; no aparece en la lista de skills del agente).');
+  ' Orquestador incluido: pide varios agentes en el chat y la sesión los despacha (Opus y Gemini 4 Neon).');

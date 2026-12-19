@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "smartshops-harness",
   "description": "Harness de Smartshops para Claude Code",
-  "owner": { "name": "Smartshops" },
+  "owner": { "name": "cesar32777" },
   "plugins": [
     {
       "name": "harness",

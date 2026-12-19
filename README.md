@@ -7,7 +7,7 @@ Plugin de Claude Code con dos reglas y la skill `orquestador-agentes`:
 
 ## Instalar (una vez por máquina)
 ```
-claude plugin marketplace add holasmartshops/claude-harness
+claude plugin marketplace add cesar32777/claude-harness
 claude plugin install harness@smartshops-harness
 ```
 Para que se actualice solo: `/plugin` → Marketplaces → `smartshops-harness` → *Enable auto-update*.
@@ -42,20 +42,20 @@ Si la sesión corre en una terminal de Herdr (variable `HC_TERMINAL_ID`):
 - **Regla 2:** abre la sesión nueva en Windows Terminal (CLI), no dentro de la app.
 
 ## Skill orquestador-agentes
-Viene en el plugin (`skills/orquestador-agentes/SKILL.md`): la sesión hace de Manager, despacha subagentes, integra y verifica, y retoma desde `.orchestrator/task.md`. Se lanza a mano con `/harness:orquestador-agentes <objetivo o ruta del handoff>` (no se activa sola). Depende de la regla 1 para el tope y el handoff; en la app de escritorio corre los workers en primer plano dentro del turno del usuario (§4.1) para que el relevo sea automático. Los agentes Neon solo aplican con Antigravity (`~/.gemini/bin/agy.exe`).
+Viene en el plugin (`skills/orquestador-agentes/SKILL.md`): la sesión hace de Manager, despacha subagentes, integra y verifica, y retoma desde `.orchestrator/task.md`. Se activa sola: basta con pedir en el chat varios agentes, subagentes, workers o trabajo en paralelo; el hook `hooks/agentes.mjs` (UserPromptSubmit) le ordena al modelo cargar la skill antes de cualquier otra herramienta (sin el hook no la cargaba). El Manager es el modelo frontera de la sesión (Fable u Opus) y los workers son solo Opus (`Agent`) y Gemini 4 Neon (`agy`); sin Antigravity, las tareas de Neon pasan a Opus `low`. También se puede lanzar a mano con `/harness:orquestador-agentes <objetivo>`. Depende de la regla 1 para el tope y el handoff; en la app de escritorio corre los workers en primer plano dentro del turno del usuario (§4.1) para que el relevo sea automático. Los agentes Neon solo aplican con Antigravity (`~/.gemini/bin/agy.exe`).
 Para leerla por ruta (p. ej. desde un `AGENTS.md`): `~/.claude/plugins/marketplaces/smartshops-harness/skills/orquestador-agentes/SKILL.md`, que se actualiza con `claude plugin marketplace update smartshops-harness`. Antes vivía en el repo personal de skills; esta es la única copia.
 
 ## Activar la regla 2 en una sesión
 El tope no hace nada hasta que lo activas, y solo en la sesión que elijas. Dentro de un repo git, abre la sesión y escribe:
 ```
-claude --model claude-sonnet-5-5 --effort high
+claude --model claude-opus-5-5 --effort high
 /harness:activar                      (opcional: --limit 250000 --max-gen 5)
 ```
 Guarda el ID de esa sesión en `.claude/harness.local.json`; otras sesiones en la misma carpeta no se ven afectadas. En cada handoff la sesión nueva se abre con un `--session-id` fijo y solo ella hereda el turno. Configuración opcional en ese archivo (valores por defecto):
 ```json
-{ "limit": 250000, "maxGen": 5, "model": "claude-sonnet-5-5", "effort": "high" }
+{ "limit": 250000, "maxGen": 5, "model": "claude-opus-5-5", "effort": "high" }
 ```
-Sin `model`, la sesión nueva usa el modelo de la última respuesta de la anterior (Sonnet si no lo encuentra). `effort` no se hereda.
+Sin `model`, la sesión nueva usa el modelo de la última respuesta de la anterior (Opus si no lo encuentra). `effort` no se hereda.
 
 ## Frenos (regla 2)
 - **Tope de generaciones** (`maxGen`): al llegar, detiene la sesión sin abrir otra.
@@ -66,17 +66,18 @@ Tras un freno, el estado queda con `"halted"` y el plugin no actúa hasta volver
 
 ## Prueba antes de publicar (cada versión)
 Ninguna versión se publica sin pasar estos casos en la CLI y en la app de escritorio (pestaña Code). Al publicar, se anota abajo la versión, la fecha y lo que no se pudo probar.
-1. **Tests:** `node tests/herdr-clear.test.mjs`, `node tests/herdr-tab.test.mjs` y `node tests/app-clear.test.mjs` pasan.
-2. **`/harness:activar` a mitad de una tarea:** responde en una línea con el aviso de escribir `/harness:orquestador-agentes <objetivo>` (sin intentar lanzarla) y sigue con la tarea en el mismo turno (CLI y app).
+1. **Tests:** `node --test tests/` pasa (incluye `relevo-sin-perdidas.test.mjs`).
+2. **`/harness:activar` a mitad de una tarea:** responde en una línea con el aviso de que el orquestador está incluido y sigue con la tarea en el mismo turno (CLI y app).
 3. **Regla 1 en modo normal:** al llegar al tope por segunda vez se escribe el handoff y la sesión sigue en limpio (CLI: `/clear`; app: sesión "Continúa: …").
 4. **Regla 1 en modo Auto (app):** el agente deja `HANDOFF.md` y pide `/clear` y `sigue`; la sesión limpia recibe el handoff.
-5. **Orquestador:** `/harness:orquestador-agentes <objetivo>` despacha al menos un subagente y retoma desde `.orchestrator/task.md`.
+5. **Orquestador:** pedir «despliega varios agentes» en el chat carga la skill sola, despacha al menos un worker Opus y uno Neon y retoma desde `.orchestrator/task.md`.
 
 Registro:
+- 0.10.0 (18-dic-2026): 1 en CLI (`relevo-sin-perdidas` da timeout si corre en paralelo con las otras; sola pasa 3 de 3); 5 parcial en CLI: con `claude -p` la primera herramienta fue `Skill harness:orquestador-agentes` (sin despachar workers). Neon por `agy -p --model gemini-4-neon --effort medium` responde. Pendiente: 2 a 4, y 5 completo en CLI y app.
 - 0.8.5 (10-dic-2026): 1 en CLI; 2 en CLI solo sin tarea en curso (`claude -p`). Pendiente: 2 con tarea en curso (CLI y app), 3 a 5 en CLI y en la app.
 ## Registros y pruebas
 - Regla 1: `~/.claude/harness/compacta.log`; pendientes en `~/.claude/harness/pending/`, handoffs consumidos en `~/.claude/harness/handoffs/`.
 - Regla 2: `.claude/harness.log` en el repo. `HARNESS_DRY_RUN=1` registra el comando sin abrir nada.
-- Tests sin tocar Herdr real: `node tests/herdr-clear.test.mjs`, `node tests/herdr-tab.test.mjs` y `node tests/app-clear.test.mjs`.
+- Tests sin tocar Herdr real: `node --test tests/`.
 
 ---

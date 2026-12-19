@@ -59,8 +59,8 @@ const argvOf = o => { const l = o.log.split('\n').find(x => x.includes('(dry-run
 let v = argvOf(o); check('--model claude-opus-5-5 (ignora <synthetic>)', v[v.indexOf('--model') + 1] === 'claude-opus-5-5');
 console.log('(f) model del archivo gana'); o = caso({ HC_TERMINAL_ID: 'tTEST', HARNESS_DRY_RUN: '1' }, { model: 'claude-opus-5-5', cfgModel: 'claude-haiku-5-5' });
 v = argvOf(o); check('--model claude-haiku-5-5', v[v.indexOf('--model') + 1] === 'claude-haiku-5-5');
-console.log('(g) sin modelo en transcript -> sonnet'); o = caso({ HC_TERMINAL_ID: 'tTEST', HARNESS_DRY_RUN: '1' });
-v = argvOf(o); check('--model claude-sonnet-5-5', v[v.indexOf('--model') + 1] === 'claude-sonnet-5-5');
+console.log('(g) sin modelo en transcript -> opus'); o = caso({ HC_TERMINAL_ID: 'tTEST', HARNESS_DRY_RUN: '1' });
+v = argvOf(o); check('--model claude-opus-5-5', v[v.indexOf('--model') + 1] === 'claude-opus-5-5');
 console.log('(h) wt dry-run hereda'); o = caso({ HC_TERMINAL_ID: undefined, HARNESS_DRY_RUN: '1' }, { model: 'claude-opus-5-5' });
 check('log wt con --model claude-opus-5-5', o.log.includes('--model claude-opus-5-5'));
 console.log('(i) subagente (agent_id) -> el hook no hace nada'); o = caso({ HC_TERMINAL_ID: 'tTEST', HARNESS_DRY_RUN: '1' }, { extra: { agent_id: 'a123', agent_type: 'general-purpose' } });

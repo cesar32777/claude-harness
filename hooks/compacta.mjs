@@ -5,7 +5,15 @@
 // Estado por sesión en ~/.claude/harness/; el handoff se escribe en <raíz de la sesión>/HANDOFF.md y se archiva en ~/.claude/harness/handoffs/.
 // Variables: HARNESS_WINDOW, HARNESS_HANDOFF_AT, HARNESS_OFF=1, HARNESS_HC (script node que reemplaza a hc; solo pruebas).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
-import { spawn, execFile } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import {
+  extraerTranscript,
+  recolectarTrabajoVivo,
+  escribirManifiesto,
+  formatearContextoRelevo,
+  hcSync,
+  hcAsync,
+} from '../lib/trabajo-vivo.mjs';
 
 const DIR = path.join(os.homedir(), '.claude', 'harness');
 const LOG = path.join(DIR, 'compacta.log');
@@ -31,6 +39,17 @@ const tokens = v => { const m = String(v ?? '').trim().match(/^(\d+(?:\.\d+)?)\s
   return Math.round(+m[1] * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] ?? 1)); };
 const WINDOW = Math.max(100000, tokens(process.env.HARNESS_WINDOW) ?? tokens(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) ?? 200000);
 const HANDOFF_AT = tokens(process.env.HARNESS_HANDOFF_AT) ?? WINDOW;   // tope = la ventana (250k con CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000)
+const tipoLabel = k => k === 'subagent' ? 'subagente' : k === 'monitor' ? 'Monitor' : 'comando';
+
+// Comprueba si contexto.mjs es dueño activo de esta sesión (evita colisión de doble handoff a 250k).
+function contextoEsDueno(root, sessionId) {
+  if (!root || !sessionId) return false;
+  const f = path.join(root, '.claude', 'harness.local.json');
+  try {
+    const local = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
+    return local.auto !== false && !local.halted && local.session === sessionId;
+  } catch { return false; }
+}
 
 // Lee solo lo nuevo del transcript desde la última vez: cuenta compactaciones y toma el último uso de contexto.
 function scan(j) {
@@ -55,33 +74,10 @@ function scan(j) {
   return { st, stPath };
 }
 
-// Tareas de fondo de la sesión (subagentes, Bash/PowerShell con run_in_background, Monitor) lanzadas y sin aviso de fin.
-// Lanzamiento = tool_result con "agentId: X" / "running in background with ID: X" / "Monitor started (task X";
-// fin = <task-id>X</task-id> con <status> completed|failed|killed|stopped (queue-operation / attachment). Formatos de 4-dic-2026.
-function pendientes(transcript) {
-  let txt = ''; try { txt = fs.readFileSync(transcript, 'utf8'); } catch { return []; }
-  const vivas = new Map(), LANZA = /^(?:Async agent launched[\s\S]*?agentId: |Command running in background with ID: |Monitor started \(task )([\w-]+)/;
-  for (const l of txt.split('\n')) {
-    if (l.includes('"tool_result"') && /Async agent launched|running in background with ID|Monitor started/.test(l)) {
-      let o; try { o = JSON.parse(l); } catch { continue; }
-      for (const c of Array.isArray(o.message?.content) ? o.message.content : []) {
-        if (c?.type !== 'tool_result') continue;
-        const t = typeof c.content === 'string' ? c.content : (c.content ?? []).map(x => x?.text ?? '').join('\n');
-        const m = t.match(LANZA); if (!m) continue;   // solo el resultado del lanzamiento, no textos que lo citen
-        vivas.set(m[1], { id: m[1], tipo: t.startsWith('Async') ? 'subagente' : t.startsWith('Monitor') ? 'Monitor' : 'comando',
-          salida: t.match(/(?:Output is being written to: |output_file: )(.+?\.output)/)?.[1] });
-      }
-    }
-    if (l.includes('<task-id>')) for (const m of l.matchAll(/<task-id>([\w-]+)<\/task-id>(?:(?!<task-id>)[\s\S]){0,800}?<status>(\w+)<\/status>/g))
-      if (/^(completed|failed|killed|stopped)$/.test(m[2])) vivas.delete(m[1]);
-  }
-  return [...vivas.values()];
-}
-
 function instrucciones(j, st) {
   const cab = `REGLA DE CONTEXTO: esta sesión ya se compactó ${st.compactions} vez y va en ${st.ctx} tokens (tope ${st.handoffAt ?? HANDOFF_AT}). No se compacta otra vez: se continúa en limpio desde un handoff.
 1. Deja la tarea en un punto estable (no empieces pasos nuevos). No hagas commit si las reglas del workspace piden confirmación.
-   Trabajo en segundo plano: no lo esperes. Detén con TaskStop lo que ya no haga falta (Monitor, servidores de desarrollo: anota cómo relanzarlos) y pon en el handoff qué sigue corriendo y dónde deja su salida; el plugin le pasa a la sesión nueva la lista de tareas vivas con la ruta de su archivo de salida.${process.env.HC_TERMINAL_ID ? ' Si lanzaste agentes en terminales hijas de Herdr (hc run --bg), el /clear automático espera a que terminen.' : ''} Si programaste revisiones (CronCreate, ScheduleWakeup), bórralas con CronDelete y anótalas en el handoff para que la sesión nueva las vuelva a crear.
+   Trabajo en segundo plano: no lo esperes. Detén con TaskStop lo que ya no haga falta (Monitor, servidores de desarrollo: anota cómo relanzarlos) y pon en el handoff qué sigue corriendo y dónde deja su salida; el plugin le pasa a la sesión nueva la lista de tareas vivas con la ruta de su archivo de salida.${process.env.HC_TERMINAL_ID ? ' Si lanzaste agentes en terminales hijas de Herdr (hc run --bg), el /clear automático espera a que terminen.' : ''} Si programaste revisiones (CronCreate, ScheduleWakeup), bórralas con CronDelete (el plugin las guarda en el manifiesto para que la sesión nueva las recree exactas).
 2. Redacta el handoff con: objetivo y pedido original del usuario (literal si es corto), restricciones y reglas que aplican, qué está hecho y verificado, qué falta en orden, archivos tocados, decisiones tomadas y pendientes de respuesta del usuario.
 `;
   // Modo auto: el clasificador rechazó start_session y clear_session en todas las sesiones de la app (26–27 nov), y también
@@ -98,10 +94,7 @@ function instrucciones(j, st) {
 
 // Modo --herdr-clear <terminal> <pendiente>: proceso suelto que espera a que Claude quede libre, teclea /clear,
 // espera a que SessionStart(clear) consuma el pendiente y teclea "sigue". No lee stdin; nunca lanza.
-const hc = (...a) => new Promise(r => {
-  const [cmd, pre] = process.env.HARNESS_HC ? [process.execPath, [process.env.HARNESS_HC]] : ['hc', []];
-  execFile(cmd, [...pre, ...a], { windowsHide: true, timeout: 15000 }, (e, so) => r(e ? null : String(so)));
-});
+const hc = (...a) => hcAsync(a, 15000);
 const espera = ms => new Promise(r => setTimeout(r, ms));
 async function herdrClear(t, pPath) {
   const L = m => log(`herdr-clear ${t}: ${m}`);
@@ -130,9 +123,10 @@ async function herdrClear(t, pPath) {
     if (relevado()) return L('otro watcher tomó esta terminal; este se retira');
     if ((await hc('send', t, '/clear')) === null) return L('falló send /clear');
     L('/clear enviado');
+    const clearWaitMs = Math.max(5000, Number(process.env.HARNESS_CLEAR_WAIT_MS) || 90e3); // > draft_wait=60s por defecto de hc
     let ok = false;
-    for (const fin = Date.now() + 35e3; Date.now() < fin; await espera(500)) if (!fs.existsSync(pPath)) { ok = true; break; }
-    if (!ok) return L('el pendiente no se consumió tras 35 s; no se manda sigue');
+    for (const fin = Date.now() + clearWaitMs; Date.now() < fin; await espera(500)) if (!fs.existsSync(pPath)) { ok = true; break; }
+    if (!ok) return L(`el pendiente no se consumió tras ${Math.round(clearWaitMs / 1000)} s; no se manda sigue`);
     await espera(500);
     L((await hc('send', t, 'sigue')) === null ? 'falló send sigue' : 'sigue enviado');
   } catch (e) { L(`error ${e?.message}`); }
@@ -145,11 +139,31 @@ else { let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
   let j; try { j = JSON.parse(s); } catch { return; }
   const ev = j.hook_event_name;
 
-  if (ev === 'UserPromptSubmit' && j.session_id) {   // sesión vieja tras start_session: la app la reanuda con cada turno de la nueva
-    const relevo = readJson(path.join(DIR, 'state', `${j.session_id}.json`), {}).relevo;   // id local_… de la sesión nueva
+  if (ev === 'UserPromptSubmit' && j.session_id) {   // sesión vieja tras start_session o tab.new: bloquea avisos automáticos y reenvía si aplica
+    const stOld = readJson(path.join(DIR, 'state', `${j.session_id}.json`), {});
+    const relevo = stOld.relevo;
+    const promptTxt = String(j.prompt ?? '');
     // Cualquier aviso automático (sesión nueva, subagente o tarea de fondo que haya quedado): la vieja ya no trabaja.
-    if (relevo && /^\s*<(system-reminder|task-notification)\b/.test(String(j.prompt ?? ''))) {
-      log(`UserPromptSubmit ${j.session_id.slice(0, 8)} bloquea aviso tras relevo a ${relevo}: ${String(j.prompt).replace(/\s+/g, ' ').slice(0, 80)}`);
+    if (relevo && /^\s*<(system-reminder|task-notification)\b/.test(promptTxt)) {
+      if (stOld.relevoTerminal && promptTxt.includes('<task-notification>')) {
+        const tid = promptTxt.match(/<task-id>([\w-]+)<\/task-id>/)?.[1];
+        const status = promptTxt.match(/<status>(\w+)<\/status>/)?.[1] ?? 'done';
+        const summary = promptTxt.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 140) ?? '';
+        let yaAvisado = false;
+        let m = stOld.relevoManifest ? readJson(stOld.relevoManifest, null) : null;
+        if (m && tid) {
+          const hit = (m.tasks ?? []).find(x => x.id === tid);
+          if (hit?.notifiedAt) yaAvisado = true;
+          else if (hit) { hit.state = 'done'; hit.notifiedAt = Date.now(); try { writeJson(stOld.relevoManifest, m); } catch {} }
+        }
+        if (!yaAvisado) {
+          const src = process.env.HC_TERMINAL_ID ? ` ${process.env.HC_TERMINAL_ID}` : '';
+          const msg = `[harness relevo${src}] Aviso tarea ${tid ?? '?'} (${status})${summary ? `: ${summary}` : ''}`;
+          hcSync(['send', stOld.relevoTerminal, msg], 5000);
+          log(`UserPromptSubmit ${j.session_id.slice(0, 8)} reenvía aviso ${tid ?? '?'} -> ${stOld.relevoTerminal}`);
+        }
+      }
+      log(`UserPromptSubmit ${j.session_id.slice(0, 8)} bloquea aviso tras relevo a ${relevo}: ${promptTxt.replace(/\s+/g, ' ').slice(0, 80)}`);
       return out({ decision: 'block', reason: 'harness: esta sesión ya pasó el trabajo a la sesión nueva; su aviso no se procesa aquí.' });
     }
   }
@@ -175,10 +189,36 @@ else { let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
     const arch = path.join(DIR, 'handoffs', `${new Date(p.at).toISOString().slice(0, 10)}-${String(p.from).slice(0, 8)}.md`);
     try { fs.mkdirSync(path.dirname(arch), { recursive: true }); fs.copyFileSync(p.handoff, arch); fs.rmSync(p.handoff); } catch {}   // archiva y deja limpio el repo
     fs.rmSync(pPath, { force: true }); log(`${ev}(${j.source ?? ''}) ${j.session_id?.slice(0, 8)} <- handoff ${p.handoff}`);
-    const pend = p.transcript ? pendientes(p.transcript) : [];   // /clear con tareas de fondo vivas: sus avisos no llegan aquí
-    if (pend.length) log(`${ev} ${j.session_id?.slice(0, 8)} la sesión anterior dejó ${pend.length} tareas de fondo: ${pend.map(x => x.id).join(',')}`);
-    const nota = pend.length ? `\n\nLa sesión anterior dejó ${pend.length} tareas en segundo plano sin terminar; quizá su aviso de fin no te llegue. Antes de depender de ellas, revisa su salida: ${pend.map(x => `${x.tipo} ${x.id}${x.salida ? ` -> ${x.salida}` : ''}`).join('; ')}.` : '';
-    const ctx = `Esta sesión continúa el trabajo de una sesión anterior que se limpió por la regla de contexto. Handoff (archivado en ${arch}):\n\n${texto.slice(0, 9000)}${texto.length > 9000 ? `\n\n[recortado: lee el archivo completo]` : ''}${nota}\n\nRetoma desde los siguientes pasos del handoff.`;
+
+    const term = process.env.HC_TERMINAL_ID || p.terminal || null;
+    const vivo = p.transcript
+      ? recolectarTrabajoVivo({ transcriptPath: p.transcript, terminal: term, cwd: p.cwd, ignorarCronDeleteDesde: p.requestedAt ?? null })
+      : { tasks: [], hcChildren: [], crons: [], wakeups: [] };
+    const pend = vivo.tasks;
+    if (pend.length || vivo.crons.length || vivo.hcChildren.length) {
+      log(`${ev} ${j.session_id?.slice(0, 8)} trabajo vivo: tasks=${pend.length} hc=${vivo.hcChildren.length} crons=${vivo.crons.length}`);
+      try {
+        escribirManifiesto(p.cwd, {
+          version: 1,
+          createdAt: Date.now(),
+          cwd: p.cwd,
+          mode: 'clear',
+          from: { sessionId: p.from, terminal: p.terminal ?? term, transcript: p.transcript ?? null },
+          to: { sessionId: j.session_id, terminal: term },
+          handoff: arch,
+          tasks: vivo.tasks,
+          hcChildren: vivo.hcChildren,
+          crons: vivo.crons,
+          wakeups: vivo.wakeups,
+          consumedAt: Date.now(),
+        });
+      } catch {}
+    }
+    const notaTasks = pend.length ? `\n\nLa sesión anterior dejó ${pend.length} tareas en segundo plano sin terminar; quizá su aviso de fin no te llegue. Antes de depender de ellas, revisa su salida: ${pend.map(x => `${tipoLabel(x.kind)} ${x.id}${x.output ? ` -> ${x.output}` : ''}`).join('; ')}.` : '';
+    const extraRelevo = (vivo.crons.length || vivo.wakeups.length || vivo.hcChildren.length)
+      ? '\n\n' + formatearContextoRelevo({ from: { sessionId: p.from, terminal: p.terminal ?? term }, mode: 'clear', tasks: [], hcChildren: vivo.hcChildren, crons: vivo.crons, wakeups: vivo.wakeups })
+      : '';
+    const ctx = `Esta sesión continúa el trabajo de una sesión anterior que se limpió por la regla de contexto. Handoff (archivado en ${arch}):\n\n${texto.slice(0, 9000)}${texto.length > 9000 ? `\n\n[recortado: lee el archivo completo]` : ''}${notaTasks}${extraRelevo}\n\nRetoma desde los siguientes pasos del handoff.`;
     return out({ hookSpecificOutput: ev === 'SessionStart'
       ? { hookEventName: ev, additionalContext: ctx, initialUserMessage: 'Sigue desde el handoff de la sesión anterior.' }   // documentado solo para -p
       : { hookEventName: ev, additionalContext: ctx } });
@@ -192,9 +232,16 @@ else { let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
     const ok = j.tool_name === 'mcp__ccd_session__start_session' && !!s.requestedAt;
     // Tareas de fondo vivas: no se espera (en la app el aviso abriría un turno automático, donde start_session se rechaza, y
     // esperar dentro del turno se colgó en la prueba del 4-dic). La sesión nueva recibe la lista con la ruta de cada salida.
-    const pend = ok && j.tool_input?.prompt ? pendientes(j.transcript_path) : [];
-    const extra = pend.length ? `\n\n[harness] La sesión anterior dejó ${pend.length} tareas en segundo plano corriendo; su aviso de fin le llega a ella, no a ti. Revisa su salida antes de depender de ellas: ${pend.map(x => `${x.tipo} ${x.id}${x.salida ? ` -> ${x.salida}` : ''}`).join('; ')}.` : '';
-    if (pend.length) log(`PreToolUse start_session ${j.session_id.slice(0, 8)} agrega al prompt ${pend.length} tareas de fondo: ${pend.map(x => x.id).join(',')}`);
+    const vivo = ok && j.tool_input?.prompt
+      ? extraerTranscript(j.transcript_path, { ignorarCronDeleteDesde: s.firstRequestedAt ?? s.requestedAt ?? null })
+      : { tasks: [], crons: [], wakeups: [] };
+    const pend = vivo.tasks;
+    const extraTasks = pend.length ? `\n\n[harness] La sesión anterior dejó ${pend.length} tareas en segundo plano corriendo; su aviso de fin le llega a ella, no a ti. Revisa su salida antes de depender de ellas: ${pend.map(x => `${tipoLabel(x.kind)} ${x.id}${x.output ? ` -> ${x.output}` : ''}`).join('; ')}.` : '';
+    const extraCrons = (vivo.crons.length || vivo.wakeups.length)
+      ? '\n\n' + formatearContextoRelevo({ from: { sessionId: j.session_id }, mode: 'start_session', tasks: [], hcChildren: [], crons: vivo.crons, wakeups: vivo.wakeups })
+      : '';
+    const extra = extraTasks + extraCrons;
+    if (pend.length || vivo.crons.length) log(`PreToolUse start_session ${j.session_id.slice(0, 8)} agrega al prompt tasks=${pend.length} crons=${vivo.crons.length}`);
     log(`PreToolUse ${j.tool_name.replace('mcp__ccd_', '')} ${j.session_id.slice(0, 8)} modo=${j.permission_mode} permitido=${ok}`);
     if (ok) return out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow',
       permissionDecisionReason: 'harness: handoff pedido por la regla de contexto',
@@ -214,6 +261,7 @@ else { let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
   if (ev === 'Stop') {                                         // Herdr: el turno que escribió el handoff terminó
     const t = process.env.HC_TERMINAL_ID;
     if (!t || !st.requestedAt || st.herdrClearAt >= st.requestedAt || !st.root || !st.handoff) return;
+    if (contextoEsDueno(st.root, j.session_id)) return;
     const pPath = path.join(DIR, 'pending', `${cwdKey(st.root)}.json`);
     let mt = 0; try { mt = fs.statSync(st.handoff).mtimeMs; } catch {}
     // Vale un handoff posterior a la primera petición: la re-petición (+20k) puede llegar a ms de escribirlo (6-dic).
@@ -242,10 +290,24 @@ else { let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
     const tope = st.handoffAt ?? HANDOFF_AT;   // handoffAt en el estado: solo para pruebas
     const pide = st.compactions >= 1 && st.ctx > tope && (!st.requestedCtx || st.ctx > st.requestedCtx + 20000);
     if (pide) {
-      st.root ??= raiz(j);
+      const r = st.root ?? raiz(j);
+      // Si contexto.mjs es el dueño activo de esta sesión (autoactivar.mjs / /harness:activar), cede el relevo para no colisionar.
+      if (contextoEsDueno(r, j.session_id)) {
+        if (!st.cedioA) { st.cedioA = 'contexto'; log(`PostToolUse ${j.session_id.slice(0, 8)} cede relevo a contexto.mjs`); }
+        return writeJson(stPath, st);
+      }
+      st.root ??= r;
       st.handoff ??= path.join(st.root, 'HANDOFF.md');           // en la raíz del proyecto: ahí el modelo ya puede escribir
       st.requestedCtx = st.ctx; st.requestedAt = Date.now(); st.firstRequestedAt ??= st.requestedAt;
-      writeJson(path.join(DIR, 'pending', `${cwdKey(st.root)}.json`), { handoff: st.handoff, from: j.session_id, cwd: st.root, at: Date.now(), transcript: j.transcript_path });
+      writeJson(path.join(DIR, 'pending', `${cwdKey(st.root)}.json`), {
+        handoff: st.handoff,
+        from: j.session_id,
+        cwd: st.root,
+        at: Date.now(),
+        requestedAt: st.firstRequestedAt,
+        terminal: process.env.HC_TERMINAL_ID || null,
+        transcript: j.transcript_path,
+      });
       log(`PostToolUse pide handoff ${j.session_id.slice(0, 8)} compactions=${st.compactions} ctx=${st.ctx} tope=${tope}`);
     }
     writeJson(stPath, st);

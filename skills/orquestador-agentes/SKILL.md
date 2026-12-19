@@ -1,13 +1,16 @@
 ---
 name: orquestador-agentes
-description: Orquestador estilo Antigravity para Claude Code. La sesión actúa como Manager, separa la gestión de la ejecución con artefactos en disco (task.md, implementation_plan.md, walkthrough.md), elige el modelo de cada subagente según la tarea para gastar pocos tokens, aísla los workers en git worktrees y verifica en contexto limpio. Úsala para proyectos de varios frentes (un hito, un ADR, un plan largo) que no caben en una sola sesión.
+description: Orquestador estilo Antigravity para Claude Code. La sesión (modelo frontera, Fable u Opus) actúa como Manager y despacha workers Opus (herramienta Agent) y Gemini 4 Neon (CLI de Antigravity), con artefactos en disco (task.md, implementation_plan.md, walkthrough.md), worktrees y verificación en contexto limpio. Úsala cuando el usuario pida en el chat varios agentes, subagentes, workers, trabajo en paralelo u orquestar, o para proyectos de varios frentes (un hito, un ADR, un plan largo) que no caben en una sola sesión.
 argument-hint: "Objetivo, o ruta del handoff/ADR que lo describe"
-disable-model-invocation: true
 ---
 
 # Orquestador de agentes (Claude Code)
 
 La sesión que carga esta skill es el **Manager**: descompone el trabajo, despacha subagentes, integra y verifica. Escribe código solo cuando delegarlo cuesta más que hacerlo.
+
+**Roles fijos:** el Manager es el modelo frontera de la sesión (Fable u Opus). Los workers son solo **Opus** (herramienta `Agent`, `model: "opus"`) y **Gemini 4 Neon** (§3.1). No se despachan workers `sonnet`, `haiku` ni `fable`, salvo que el usuario lo pida en el chat.
+
+**Se carga sola:** con el harness activo (`/harness:activar`), el usuario no escribe un comando aparte. Cuando en el chat pida varios agentes, subagentes, trabajo en paralelo u orquestar, el modelo carga esta skill y sigue este ciclo.
 
 ## 0. Precedencia
 1. El `AGENTS.md` del workspace y el `~/.claude/CLAUDE.md` mandan sobre esta skill: Git, commits, carpetas protegidas, modelos fijados y pasos que solo hace el usuario.
@@ -37,34 +40,34 @@ Se decide tarea por tarea, de la opción más barata a la más cara. Se sube de 
 | Señal de la tarea | Quién | `model` | `effort` |
 |---|---|---|---|
 | Hasta unas 5 llamadas, objetivo conocido; edición de hasta unas 15 líneas en un archivo; correr un comando de verificación | **El Manager, sin agente** | — | — |
-| Búsqueda amplia de solo lectura: mapear archivos, inventarios, encontrar dónde vive algo | `subagent_type: "Explore"` | `haiku` | `low` |
+| Búsqueda amplia de solo lectura: mapear archivos, inventarios, encontrar dónde vive algo | **agente Neon** (§3.1) | `gemini-4-neon` | `low` |
 | Ejecución pesada y acotada que no necesita skills, MCP ni navegador de Claude Code: leer mucho, implementar una tarea ya definida, ediciones mecánicas, investigar en la web | **agente Neon** (§3.1) | `gemini-4-neon` | `medium` (`high` si es difícil) |
-| Tarea acotada con archivos exactos y pasos claros: script, test, documento, UI chica, exportación, armar un cuaderno | worker | `sonnet` | `medium` |
+| Tarea acotada con archivos exactos y pasos claros que necesita skills, MCP o el navegador de Claude Code | worker | `opus` | `low` |
 | Diseño, lógica nueva multiarchivo, rendimiento, bug sin causa conocida, integración entre frentes | worker | `opus` | `medium` |
 | Verificar un cambio multiarchivo o visual; segundo intento de una tarea `opus` que falló | verificador o worker | `opus` | `high` |
 
 Reglas del enrutamiento:
-- **Primera pregunta del Manager:** ¿el plan ya resolvió el cómo? Si sí, y el worker solo ejecuta contra un criterio de aceptación, va a Neon o `sonnet`. Si el worker tiene que decidir (causa desconocida, diseño, elegir entre enfoques), va a `opus`. Cuando se pueda, el Manager razona en `implementation_plan.md` para que la tarea baje de nivel.
+- **Primera pregunta del Manager:** ¿el plan ya resolvió el cómo? Si sí, y el worker solo ejecuta contra un criterio de aceptación, va a Neon (u `opus` `low` si necesita herramientas de Claude Code). Si el worker tiene que decidir (causa desconocida, diseño, elegir entre enfoques), va a `opus`. Cuando se pueda, el Manager razona en `implementation_plan.md` para que la tarea baje de nivel.
 - **Parámetros del `Agent`:** `model` acepta `"haiku"`, `"sonnet"`, `"opus"` o `"fable"` (no IDs como `claude-opus-5-5`). Siempre se pone explícito: sin `model`, el worker usa `CLAUDE_CODE_SUBAGENT_MODEL` si está en `~/.claude/settings.json` (o el modelo de la sesión), que no siempre es el que pide la tabla. `effort` va explícito porque esta skill lo pide.
 - **Modelo fijado por el proyecto:** si el `AGENTS.md` fija modelo o effort, se usa ese, salvo que el usuario autorice la tabla de arriba.
 - **Escalado:**
   1. Si una tarea falla, se reintenta una vez con el mismo modelo y el error exacto.
-  2. Si vuelve a fallar, se sube un nivel (Neon → `sonnet` → `opus` → `opus` `high`).
+  2. Si vuelve a fallar, se sube un nivel (Neon → `opus` `medium` → `opus` `high`).
   3. Al tercer fallo se para y se le lleva al usuario el diagnóstico.
-- **`fable`:** no se usa para workers salvo que el usuario lo pida.
+- **`sonnet`, `haiku` y `fable`:** no se usan para workers salvo que el usuario lo pida.
 - **Concurrencia:** como máximo 4 workers a la vez, y solo si no comparten archivos. Si dos tareas tocan el mismo archivo, van en serie.
 - **`Workflow`:** no se usa salvo que el usuario lo pida con sus palabras. El despacho normal es con `Agent`.
 - **Esfuerzo:** `xhigh` y `max` nunca, en ningún modelo. Según benchmarks de terceros, cuestan el doble o el triple por 1–4 puntos.
 
 ### 3.1 Agentes Neon (Gemini 4 Neon vía Antigravity)
-Solo si la máquina tiene Antigravity con `~/.gemini/bin/agy.exe`; si no, esa fila de la tabla pasa a `sonnet`.
+Solo si la máquina tiene Antigravity con `~/.gemini/bin/agy.exe`; si no, esas filas de la tabla pasan a `opus` `low`.
 Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No se usan los modelos Claude que ofrece Antigravity.
-- **Lanzar** (en Herdr aparece como hija de la sesión en el sidebar):
-  `hc run --bg --no-notify --name neon-T<id> --cwd "<worktree o carpeta>" -- ~/.gemini/bin/agy.exe -p "<brief>" --model gemini-4-neon --effort medium`
+- **Lanzar** (en Herdr aparece como hija de la sesión en el sidebar; `--outlive-parent` evita que muera si la terminal padre se cierra tras un relevo de contexto):
+  `hc run --bg --outlive-parent --no-notify --name neon-T<id> --cwd "<worktree o carpeta>" -- ~/.gemini/bin/agy.exe -p "<brief>" --model gemini-4-neon --effort medium`
   Fuera de Herdr (`HC_TERMINAL_ID` vacío): el mismo `agy` con Bash en `run_in_background`. En la app de escritorio, en primer plano (§4.1).
 - **Aislamiento:** `isolation: "worktree"` no aplica. Si escribe código, el Manager crea el worktree (`git worktree add`) y se lo pasa en `--cwd`. La integración sigue §4 fase 3.
-- **Esperar y leer:** `hc wait --children all --json` en `run_in_background` (da el `exit_code` de cada hija); la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1.
-- **Brief:** el mismo de `sonnet` (§4 fase 2, con tiempo esperado y `estado.log`), con rutas absolutas, terminado en «responde solo con el reporte o el error». Neon arranca en frío.
+- **Esperar y leer:** `hc wait --children all --json` en `run_in_background` (da el `exit_code` de cada hija); la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1. **Tras un relevo a otra pestaña (`tab.new`),** la sesión nueva tiene otro `HC_TERMINAL_ID`, así que `hc wait --children` no verá hijas lanzadas por la pestaña anterior: vigílalas por su dirección explícita (`hc get <t> --json`, `hc wait <t>`, `hc read <t>`) usando el manifiesto `.claude/harness-relevo.json` que inyecta el harness.
+- **Brief:** el de tarea definida (§4 fase 2, paso 4, con tiempo esperado y `estado.log`), con rutas absolutas, terminado en «responde solo con el reporte o el error». Neon arranca en frío.
 - **Vigilar (fase 2, paso 8):** igual, pero se corta con `hc kill <t>` en vez de `TaskStop`. Como freno extra, `--print-timeout <tiempo esperado × 2>m`.
 - **Concurrencia:** cuenta dentro del máximo de 4 workers.
 - **Siempre `-p`, nunca `-i`:** en una carpeta nueva (un worktree, por ejemplo), `-i` se queda en «Trust this folder?» y no avanza; `-p` no pregunta.
@@ -81,7 +84,7 @@ Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No s
 
 ### Fase 1 — Reconocer y planear
 1. Leer el objetivo (argumento, handoff o ADR) y las reglas del proyecto (`AGENTS.md`).
-2. Mapear lo que falte: si son pocas llamadas, el Manager lo hace; si es amplio, con `Explore`/`haiku`.
+2. Mapear lo que falte: si son pocas llamadas, el Manager lo hace; si es amplio, con un agente Neon de solo lectura (`--effort low`).
 3. Escribir `implementation_plan.md` y `task.md`. Marcar las dependencias, las tareas que corren en paralelo y las `👤`.
 4. **Pedir OK al usuario solo si el plan incluye algo irreversible o hacia afuera**: commits o push cuando el proyecto lo exige, migraciones o borrados, publicar, crear cuentas, gastar créditos o dinero, tocar carpetas protegidas. Si no, pasar a la fase 2.
 
@@ -89,7 +92,7 @@ Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No s
 1. Lanzar en **un solo mensaje** las tareas independientes del lote.
 2. Cada worker que escribe código va con `isolation: "worktree"`.
 3. **Brief para `opus`:** objetivo, archivos y secciones relevantes, restricciones del proyecto que le tocan, criterio de aceptación y formato del reporte. Sin microgestionar pasos.
-4. **Brief para `sonnet` o `haiku`:** archivos exactos, pasos numerados, criterio de aceptación y formato del reporte.
+4. **Brief para Neon u `opus` `low` (tarea definida):** archivos exactos, pasos numerados, criterio de aceptación y formato del reporte.
 5. **Todo brief que escribe código incluye:**
    - «No hagas commit ni push; deja los cambios sin commitear en tu worktree», salvo que el proyecto permita commits en ramas temporales;
    - el comando que prueba el criterio de aceptación, y que su salida va en el reporte;
@@ -108,7 +111,7 @@ Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No s
 Se sabe que es la app porque están las herramientas `mcp__ccd_session__*`. La app no deja abrir sesiones (`start_session`) en un turno que empezó con un aviso automático: el fin de un worker de fondo, un `CronCreate` o el mensaje de otra sesión. El relevo del harness necesita abrir una, así que en la app todo el ciclo corre dentro del turno en que el usuario dio la orden (probado el 4-dic-2026):
 - Workers con `Agent` en primer plano (`run_in_background: false` explícito), en paralelo en un solo mensaje. El turno sigue abierto mientras trabajan.
 - Nada en segundo plano: ni Bash con `run_in_background`, ni `Monitor`, ni `CronCreate`. El paso 8 de la fase 2 no aplica; el freno es el tiempo esperado del brief y «toda espera lleva plazo».
-- Neon: Bash en primer plano con `timeout: 600000` y `--print-timeout 9m`. Si la tarea pasa de 9 minutos, se parte o va a `sonnet`.
+- Neon: Bash en primer plano con `timeout: 600000` y `--print-timeout 9m`. Si la tarea pasa de 9 minutos, se parte o va a `opus` con `Agent`.
 - El turno no se cierra entre lotes (§5): se integra, se verifica y se despacha el siguiente lote en el mismo turno. Solo se cierra para una pregunta al usuario o al terminar.
 - Si aun así el handoff cae en un turno automático, el harness pide dejarlo como tarjeta de un clic (`own_initiative`).
 
@@ -120,7 +123,7 @@ Se sabe que es la app porque están las herramientas `mcp__ccd_session__*`. La a
    ```
 2. **Verificar** con el nivel que pida el riesgo:
    - **Criterio binario y barato** (un test o un comando): lo corre el Manager.
-   - **Cambio multiarchivo, visual o de rendimiento:** un verificador en contexto limpio (`opus` `high`, o `sonnet` `medium` si es mecánico). Su único input es la sección del plan, la lista de archivos de `git diff --stat` y la instrucción de leer el diff él mismo y ejecutar build, tests y la comprobación visual (navegador o captura) que diga el proyecto.
+   - **Cambio multiarchivo, visual o de rendimiento:** un verificador en contexto limpio (`opus` `high`, u `opus` `medium` si es mecánico). Su único input es la sección del plan, la lista de archivos de `git diff --stat` y la instrucción de leer el diff él mismo y ejecutar build, tests y la comprobación visual (navegador o captura) que diga el proyecto.
 3. **Si falla:** se reasigna con la salida exacta del fallo, según las reglas de escalado de §3.
 4. **Commits:** según el proyecto. Si exige OK, se le muestra al usuario `git diff --stat` y se espera, una vez por commit.
 

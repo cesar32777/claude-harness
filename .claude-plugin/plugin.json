@@ -1,8 +1,8 @@
 {
   "name": "harness",
-  "version": "0.8.5",
-  "description": "Regla global: una autocompactación por sesión; la siguiente vez, handoff en archivo y /clear (automático dentro de Herdr). Además, tope opcional con handoff a otra sesión (/harness:activar): tab de Herdr o Windows Terminal. Incluye la skill /harness:orquestador-agentes (Manager que despacha subagentes y retoma desde .orchestrator/task.md).",
+  "version": "0.10.0",
+  "description": "Regla global: una autocompactación por sesión; la siguiente vez, handoff en archivo y /clear (automático dentro de Herdr). Además, tope opcional con handoff a otra sesión (/harness:activar): tab de Herdr o Windows Terminal. Incluye el orquestador: con el harness activo, pedir varios agentes en el chat basta para que la sesión (Fable u Opus) haga de Manager y despache workers Opus y Gemini 4 Neon.",
   "author": {
-    "name": "Smartshops"
+    "name": "cesar32777"
   }
 }
