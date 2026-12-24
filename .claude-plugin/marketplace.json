@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "harness",
-      "description": "Una autocompactación por sesión y después handoff con /clear (automático en Herdr); tope opcional con handoff a una sesión nueva (tab de Herdr o Windows Terminal) y frenos. Incluye la skill orquestador-agentes.",
+      "description": "Regla de contexto siempre activa: con agentes trabajando la sesión se compacta y sigue; sin agentes, escribe su propio handoff y sigue en limpio con /clear (automático en Herdr, con reintento y aviso). Incluye la skill orquestador-agentes.",
       "source": "./",
       "category": "development"
     }

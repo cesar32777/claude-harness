@@ -2,7 +2,6 @@
   "hooks": {
     "PostToolUse": [
       { "matcher": "*", "hooks": [
-        { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/contexto.mjs\"" },
         { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/compacta.mjs\"" }
       ] }
     ],
@@ -12,11 +11,10 @@
       ] }
     ],
     "PreCompact": [
-      { "matcher": "auto", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/compacta.mjs\"" } ] }
+      { "matcher": "auto|manual", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/compacta.mjs\"" } ] }
     ],
     "SessionStart": [
-      { "matcher": "startup|clear", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/compacta.mjs\"" } ] },
-      { "matcher": "startup|clear|resume", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/autoactivar.mjs\"" } ] }
+      { "matcher": "startup|clear|compact", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/compacta.mjs\"" } ] }
     ],
     "UserPromptSubmit": [
       { "hooks": [

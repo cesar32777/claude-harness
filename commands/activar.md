@@ -1,12 +1,7 @@
 ---
-description: "Activa el harness (tope de contexto + handoff + orquestador de agentes) solo en esta sesión"
-argument-hint: "[--limit N] [--max-gen N]"
-allowed-tools: ["Bash(node:*)"]
-hide-from-slash-command-tool: "true"
+description: "Pone a esta sesión como Manager del orquestador de agentes"
 ---
 
-```!
-node "${CLAUDE_PLUGIN_ROOT}/scripts/activar.mjs" $ARGUMENTS
-```
+La regla de contexto del harness ya está activa en todas las sesiones; este comando no cambia ninguna configuración. Dile al usuario en una línea que esta sesión queda como Manager.
 
-Informa al usuario el resultado de arriba en una línea. Desde ahora, en esta sesión, eres el Manager: cuando el usuario pida en el chat varios agentes, subagentes, trabajo en paralelo u orquestar, carga la skill `harness:orquestador-agentes` (con la herramienta Skill) y sigue su ciclo: tú (modelo frontera) gestionas y despachas workers Opus (`Agent`, `model: "opus"`) y Gemini 4 Neon (`agy`). No hace falta que el usuario escriba otro comando. Activar el harness no detiene la conversación: si había una tarea en curso, sigue con ella en el mismo turno; si no, espera la siguiente instrucción.
+Desde ahora, en esta sesión, eres el Manager: cuando el usuario pida en el chat varios agentes, subagentes, trabajo en paralelo u orquestar, carga la skill `harness:orquestador-agentes` (con la herramienta Skill) y sigue su ciclo: tú (modelo frontera) gestionas y despachas workers Opus (`Agent`, `model: "opus"`) y Gemini 4 Neon (`agy`). No hace falta que el usuario escriba otro comando. Este comando no detiene la conversación: si había una tarea en curso, sigue con ella en el mismo turno; si no, espera la siguiente instrucción.

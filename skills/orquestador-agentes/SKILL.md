@@ -10,7 +10,7 @@ La sesión que carga esta skill es el **Manager**: descompone el trabajo, despac
 
 **Roles fijos:** el Manager es el modelo frontera de la sesión (Fable u Opus). Los workers son solo **Opus** (herramienta `Agent`, `model: "opus"`) y **Gemini 4 Neon** (§3.1). No se despachan workers `sonnet`, `haiku` ni `fable`, salvo que el usuario lo pida en el chat.
 
-**Se carga sola:** con el harness activo (`/harness:activar`), el usuario no escribe un comando aparte. Cuando en el chat pida varios agentes, subagentes, trabajo en paralelo u orquestar, el modelo carga esta skill y sigue este ciclo.
+**Se carga sola:** el usuario no escribe un comando aparte. Cuando en el chat pida varios agentes, subagentes, trabajo en paralelo u orquestar, el modelo carga esta skill y sigue este ciclo.
 
 ## 0. Precedencia
 1. El `AGENTS.md` del workspace y el `~/.claude/CLAUDE.md` mandan sobre esta skill: Git, commits, carpetas protegidas, modelos fijados y pasos que solo hace el usuario.
@@ -19,7 +19,7 @@ La sesión que carga esta skill es el **Manager**: descompone el trabajo, despac
 
 ## 1. Presupuesto de contexto
 El contexto del Manager es el recurso escaso. Todo lo que no sea una decisión se queda en disco o en el subagente.
-- **Tope y handoff: los maneja el plugin `harness`** (ventana de 283k, una autocompactación y después handoff a 250k). Cuando el harness pide el handoff, se sigue su instrucción tal cual; el handoff apunta a `.orchestrator/task.md` en vez de copiar el plan. En la app de escritorio, el relevo solo es automático si se sigue §4.1.
+- **Tope y handoff: los maneja el plugin `harness`**. Con workers trabajando, la sesión se compacta y sigue siendo la misma: sus resultados llegan aquí, no se relanzan. Sin workers, al llegar al tope el harness pide el handoff y se sigue su instrucción tal cual, en la ruta que indique; el handoff apunta a `.orchestrator/task.md` en vez de copiar el plan. En la app de escritorio, el relevo solo es automático si se sigue §4.1.
 - **Estado en disco:** `.orchestrator/` (§2) es la memoria. Si la sesión se compacta o se corta, se retoma leyendo `task.md` y nada más. Por eso `task.md` se actualiza al cerrar cada lote, no al final.
 - **Lecturas del Manager:**
   - no leer archivos grandes ni diffs completos: usar `git diff --stat`, `grep -n` y rangos con `sed -n`;
@@ -62,11 +62,11 @@ Reglas del enrutamiento:
 ### 3.1 Agentes Neon (Gemini 4 Neon vía Antigravity)
 Solo si la máquina tiene Antigravity con `~/.gemini/bin/agy.exe`; si no, esas filas de la tabla pasan a `opus` `low`.
 Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No se usan los modelos Claude que ofrece Antigravity.
-- **Lanzar** (en Herdr aparece como hija de la sesión en el sidebar; `--outlive-parent` evita que muera si la terminal padre se cierra tras un relevo de contexto):
+- **Lanzar** (en Herdr aparece como hija de la sesión en el sidebar; `--outlive-parent` evita que muera si se cierra la terminal padre):
   `hc run --bg --outlive-parent --no-notify --name neon-T<id> --cwd "<worktree o carpeta>" -- ~/.gemini/bin/agy.exe -p "<brief>" --model gemini-4-neon --effort medium`
   Fuera de Herdr (`HC_TERMINAL_ID` vacío): el mismo `agy` con Bash en `run_in_background`. En la app de escritorio, en primer plano (§4.1).
 - **Aislamiento:** `isolation: "worktree"` no aplica. Si escribe código, el Manager crea el worktree (`git worktree add`) y se lo pasa en `--cwd`. La integración sigue §4 fase 3.
-- **Esperar y leer:** `hc wait --children all --json` en `run_in_background` (da el `exit_code` de cada hija); la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1. **Tras un relevo a otra pestaña (`tab.new`),** la sesión nueva tiene otro `HC_TERMINAL_ID`, así que `hc wait --children` no verá hijas lanzadas por la pestaña anterior: vigílalas por su dirección explícita (`hc get <t> --json`, `hc wait <t>`, `hc read <t>`) usando el manifiesto `.claude/harness-relevo.json` que inyecta el harness.
+- **Esperar y leer:** `hc wait --children all --json` en `run_in_background` (da el `exit_code` de cada hija); la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1. Tras un `/clear` la terminal es la misma, así que las hijas siguen siendo suyas.
 - **Brief:** el de tarea definida (§4 fase 2, paso 4, con tiempo esperado y `estado.log`), con rutas absolutas, terminado en «responde solo con el reporte o el error». Neon arranca en frío.
 - **Vigilar (fase 2, paso 8):** igual, pero se corta con `hc kill <t>` en vez de `TaskStop`. Como freno extra, `--print-timeout <tiempo esperado × 2>m`.
 - **Concurrencia:** cuenta dentro del máximo de 4 workers.

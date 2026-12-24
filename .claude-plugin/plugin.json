@@ -1,7 +1,7 @@
 {
   "name": "harness",
-  "version": "0.10.0",
-  "description": "Regla global: una autocompactación por sesión; la siguiente vez, handoff en archivo y /clear (automático dentro de Herdr). Además, tope opcional con handoff a otra sesión (/harness:activar): tab de Herdr o Windows Terminal. Incluye el orquestador: con el harness activo, pedir varios agentes en el chat basta para que la sesión (Fable u Opus) haga de Manager y despache workers Opus y Gemini 4 Neon.",
+  "version": "0.11.0",
+  "description": "Regla de contexto siempre activa: con agentes trabajando la sesión se compacta y sigue; sin agentes, escribe su propio handoff y sigue en limpio con /clear (automático en Herdr, con reintento y aviso). Incluye el orquestador: pedir varios agentes en el chat basta para que la sesión (Fable u Opus) haga de Manager y despache workers Opus y Gemini 4 Neon.",
   "author": {
     "name": "cesar32777"
   }
