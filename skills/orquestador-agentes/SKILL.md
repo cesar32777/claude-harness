@@ -6,7 +6,7 @@ argument-hint: "Objetivo, o ruta del handoff/ADR que lo describe"
 
 # Orquestador de agentes (Claude Code)
 
-La sesión que carga esta skill es el **Manager**: solo delega y revisa. Lo que pida el usuario va a un worker, aunque sea chico; si cambia archivos de otro proyecto, a una sesión nueva en ese proyecto (§3.2). Al Manager le quedan: hablar con el usuario y contestar con lo que ya sabe, escribir briefs, llevar `.orchestrator/`, vigilar y parar agentes, y revisar entregas (reporte, evidencia y la comprobación barata).
+La sesión que carga esta skill es el **Manager**: solo delega y revisa. Lo que pida el usuario va a un worker, aunque sea chico; si cambia archivos de otro proyecto, a una sesión nueva en ese proyecto (§3.2). Al Manager le quedan: hablar con el usuario y contestar con lo que ya sabe, escribir briefs, llevar `.orchestrator/`, vigilar y parar agentes, revisar entregas (reporte, evidencia y la comprobación barata), y hacer el commit, el push y la publicación (fase 3, paso 4).
 
 **Roles fijos:** el Manager es el modelo frontera de la sesión (Fable u Opus). Los workers son solo **Opus** (herramienta `Agent`, `model: "opus"`) y **Gemini 4 Neon** (§3.1). No se despachan workers `sonnet`, `haiku` ni `fable`, salvo que el usuario lo pida en el chat.
 
@@ -62,16 +62,22 @@ Reglas del enrutamiento:
 Solo si la máquina tiene Antigravity con `~/.gemini/bin/agy.exe`; si no, esas filas de la tabla pasan a `opus` `low`.
 Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No se usan los modelos Claude que ofrece Antigravity.
 - **Lanzar** (en Herdr aparece como hija de la sesión en el sidebar; `--outlive-parent` evita que muera si se cierra la terminal padre):
-  `hc run --bg --outlive-parent --no-notify --name neon-T<id> --cwd "<worktree o carpeta>" -- ~/.gemini/bin/agy.exe -p "<brief>" --model gemini-4-neon --effort medium`
+  `hc run --bg --outlive-parent --no-notify --name neon-$HC_TERMINAL_ID-t<id> --cwd "<worktree o carpeta>" -- ~/.gemini/bin/agy.exe -p "<brief>" --model gemini-4-neon --effort medium`
+  Se lanza con Bash. El nombre va en minúsculas (`hc` rechaza mayúsculas) y lleva la terminal del Manager para no chocar con el de otra sesión.
   Fuera de Herdr (`HC_TERMINAL_ID` vacío): el mismo `agy` con Bash en `run_in_background`. En la app de escritorio, en primer plano (§4.1).
 - **Aislamiento:** `isolation: "worktree"` no aplica. Si escribe código, el Manager crea el worktree (`git worktree add`) y se lo pasa en `--cwd`. La integración sigue §4 fase 3.
-- **Esperar y leer:** `hc wait --children all --json` en `run_in_background` (da el `exit_code` de cada hija); la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1. Tras un `/clear` la terminal es la misma, así que las hijas siguen siendo suyas.
+- **Dónde escribe:** solo dentro de `--cwd`, aunque puede leer fuera. Su `estado.log` también va ahí:
+  - con worktree: `<worktree>/estado.log` (la fase 3 lo deja fuera del patch);
+  - sin worktree, en este proyecto: `--cwd` en la raíz y `.orchestrator/T<id>/estado.log`;
+  - consulta sobre otro proyecto: `--cwd` en `.orchestrator/T<id>/` de este (crearla antes), el log ahí, y el otro proyecto se lee por ruta absoluta, sin escribir nada en él.
+- **Esperar y leer:** `hc wait --children all --json`, siempre con `run_in_background: true` aunque la tarea sea corta: en primer plano el Manager no puede atender un «páralo». La única excepción es la app de escritorio (§4.1). Da el `exit_code` de cada hija; la respuesta se lee con `hc read <t> | tail`. Un modelo inválido sale con código 1. Tras un `/clear` la terminal es la misma, así que las hijas siguen siendo suyas.
 - **Brief:** el de tarea definida (§4 fase 2, paso 4, con tiempo esperado y `estado.log`), con rutas absolutas, terminado en «responde solo con el reporte o el error». Neon arranca en frío.
 - **Vigilar y parar (fase 2, pasos 8 y 9):** igual, pero con `hc kill <t>` en vez de `TaskStop`. Como freno extra, `--print-timeout <tiempo esperado × 2>m`.
 - **Concurrencia:** cuenta dentro del máximo de 4 workers.
 - **Siempre `-p`, nunca `-i`:** en una carpeta nueva (un worktree, por ejemplo), `-i` se queda en «Trust this folder?» y no avanza; `-p` no pregunta.
 - **Probado:**
-  - en `-p` ejecuta comandos de shell y edita archivos sin pedir permiso;
+  - en `-p` ejecuta comandos de shell y edita archivos dentro de `--cwd` sin pedir permiso, y lee fuera;
+  - escribir fuera de `--cwd` no es confiable: la consola da «Acceso denegado», y la herramienta de archivos depende del destino: escribió en un repo de Git, pero en otra carpeta cortó toda la tarea, sin respuesta y con código 0 («a tool required the "write_file" permission that headless mode cannot prompt for»). En la carpeta temporal del usuario sí deja: una prueba ahí no detecta el fallo;
   - tres en paralelo y rutas con espacios funcionan;
   - `--effort medium` aplica (la barra dice «Gemini 4 Neon · medium»);
   - `--print-timeout` corta y sale con código 3;
@@ -81,7 +87,7 @@ Gastan la cuota de Google AI Pro (sesión de Antigravity), no la de Claude. No s
 
 ### 3.2 Tareas que cambian otro proyecto
 Si lo que pide el usuario cambia archivos de otro proyecto, no va a un subagente de esta sesión: el Manager abre solo, sin pedir otro permiso, una sesión nueva de Claude en el workspace de Herdr de ese proyecto. Es una por encargo, aunque ya haya otras abiertas ahí; esas no se reutilizan ni se interrumpen. Las consultas de solo lectura sobre otro proyecto siguen yendo a un worker normal.
-1. **Encargo** en `<proyecto>/docs/handoffs/AAAA-MM-DD-<tema>.md`: objetivo, restricciones y criterio de aceptación. Nombra la sesión de la que viene y dice que preguntas, OK de commit y resultado van con el usuario en la sesión nueva.
+1. **Encargo** en `<proyecto>/docs/handoffs/AAAA-MM-DD-<tema>.md`: objetivo, restricciones y criterio de aceptación. Nombra la sesión de la que viene y dice que preguntas, OK de commit y resultado van con el usuario en la sesión nueva. No fija modelo ni effort: la sesión nueva elige con la tabla de §3. Si el usuario los pidió, se ponen y se dice que los pidió él.
 2. **Buscar el espacio** con `herdr-app ls`: en `.spaces[]` con `machine` null, primero por `name` (la carpeta del proyecto) y luego por `folder`, que puede apuntar a otro proyecto.
 3. **Abrir** con Bash (no PowerShell) y rutas con `/`:
    - si el espacio existe: `herdr-app do tab.new --space "<id>" --folder "<proyecto>" --name "<tema>" --argv '["claude"]' --task "<mensaje>" --focus false`
@@ -89,7 +95,7 @@ Si lo que pide el usuario cambia archivos de otro proyecto, no va a un subagente
    - `<mensaje>`, sin comillas dobles porque lo cortan: «Lee este archivo y haz lo que pide: <ruta del encargo>. Si no existe, detente y avisa; no busques otro.»
 4. **Comprobar** que arrancó y leyó el encargo, con el `terminal` que devuelve: `hc wait <terminal> --timeout 60` y `hc read <terminal> --lines 0`. Si `hc wait` devuelve `idle` con `turn` 0, aún no empezaba: repetir los dos. Si vence el plazo y sigue trabajando, no es un fallo. Si aparece «Trust this folder?» o un permiso, no lo acepta: avisa al usuario.
 5. **Decirle al usuario** en qué workspace y pestaña quedó, y anotarlo en `task.md`. No es un worker: no se vigila ni cuenta en el máximo de 4. Si pide pararla desde aquí, fase 2, paso 9, con `hc kill <terminal>`.
-6. **Sin Herdr** (`HC_TERMINAL_ID` vacío o sin `herdr-app`): dejar el encargo escrito y decirle al usuario en qué carpeta abrir la sesión.
+6. **Sin Herdr** (`HC_TERMINAL_ID` vacío o sin `herdr-app`): dejar el encargo escrito y decirle al usuario en qué carpeta abrir la sesión. No ofrecer hacerlo desde esta sesión, tampoco con un worker.
 
 ## 4. Ciclo
 
@@ -110,7 +116,7 @@ Si lo que pide el usuario cambia archivos de otro proyecto, no va a un subagente
    - lo que no debe tocar.
 6. **Todo brief, escriba código o no, incluye:**
    - el **tiempo esperado** de la tarea en minutos;
-   - la ruta de un `estado.log` (en la carpeta de trabajo de la tarea) donde el worker anota una línea con la hora al empezar cada paso y antes de cada espera: qué espera y hasta cuándo. Ahí mismo anota el PID de cada proceso que deje corriendo;
+   - la ruta de un `estado.log` (en la carpeta de trabajo de la tarea; para Neon, §3.1) donde el worker anota una línea con la hora al empezar cada paso y antes de cada espera: qué espera y hasta cuándo. Ahí mismo anota el PID de cada proceso que deje corriendo;
    - «Toda espera lleva plazo. Si te falta una respuesta, un permiso o un recurso (GPU, puerto, candado) y no llega en el plazo, termina con `BLOQUEADO: <qué falta>`; no te quedes esperando».
 7. Marcar `[/]` en `task.md` al despachar, con la hora, el tiempo esperado y la ruta del `estado.log`. Si la sesión se corta, con eso se sabe hasta dónde llegó cada worker.
 8. **Vigilar:** al despachar, programar con `CronCreate` (`recurring: false`) una revisión a la hora en que se cumple el tiempo esperado de cada worker. Al dispararse, si el worker no ha reportado:
@@ -134,14 +140,15 @@ Se sabe que es la app porque están las herramientas `mcp__ccd_session__*`. La a
 ### Fase 3 — Integrar y verificar
 1. **Integrar** cada worktree con cambios en una rama de integración que salga de la rama base. La ruta del worktree viene en el resultado del `Agent`. El Manager aplica el patch; si hay conflicto, lo resuelve un worker.
    ```bash
-   git -C <worktree> add -N . && git -C <worktree> diff > .orchestrator/T<id>.patch
+   git -C <worktree> add -N . && git -C <worktree> diff -- . ':!estado.log' > .orchestrator/T<id>.patch
    git apply --3way .orchestrator/T<id>.patch
    ```
 2. **Verificar** con el nivel que pida el riesgo:
    - **Criterio binario y barato** (un test o un comando): lo corre el Manager.
    - **Cambio multiarchivo, visual o de rendimiento:** un verificador en contexto limpio (`opus` `high`, u `opus` `medium` si es mecánico). Su único input es la sección del plan, la lista de archivos de `git diff --stat` y la instrucción de leer el diff él mismo y ejecutar build, tests y la comprobación visual (navegador o captura) que diga el proyecto.
 3. **Si falla:** se reasigna con la salida exacta del fallo, según las reglas de escalado de §3.
-4. **Commits:** según el proyecto. Si exige OK, se le muestra al usuario `git diff --stat` y se espera, una vez por commit.
+4. **Commit, push, publicación y actualización de lo instalado:** los hace el Manager, no un worker, después de revisar el cambio y con el OK del usuario en su sesión; un worker no puede comprobar ese OK. Para pedirlo se le muestra `git diff --stat` y se espera, una vez por commit; si el proyecto no exige OK para commits, se sigue su regla.
+   - El worker deja listo lo demás: versión, notas, pruebas y comandos. En la sesión nueva de §3.2, esa sesión pide su propio OK y publica ella.
 
 ### Fase 4 — Cerrar
 1. Marcar `[x]` solo lo verificado y escribir la evidencia en `walkthrough.md`.

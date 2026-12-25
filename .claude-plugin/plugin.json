@@ -1,6 +1,6 @@
 {
   "name": "harness",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Regla de contexto siempre activa: con agentes trabajando la sesión se compacta y sigue; sin agentes, escribe su propio handoff y sigue en limpio con /clear (automático en Herdr, con reintento y aviso). Incluye el orquestador: pedir varios agentes en el chat basta para que la sesión (Fable u Opus) haga de Manager y despache workers Opus y Gemini 4 Neon.",
   "author": {
     "name": "cesar32777"

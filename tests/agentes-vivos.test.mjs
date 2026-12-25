@@ -33,7 +33,7 @@ test('Herdr: cuentan los records de subagentes y las hijas Neon; no los Shell, l
   const w = { app: 'claude-code', state: 'working', title: 'x' };
   e.pon({ status: 'working', records: { a1: w } }); assert.ok(pasa(), 'record de subagente');
   e.pon({ records: { b1: w } }); assert.ok(!pasa(), 'record de Shell');
-  e.pon({ records: {}, hijas: [{ address: 't9', agent: 'agy.exe', name: 'neon-T3', parent: T, state: 'live' }] }); assert.ok(pasa(), 'hija Neon');
+  e.pon({ records: {}, hijas: [{ address: 't9', agent: 'agy.exe', name: 'neon-t20-t3', parent: T, state: 'live' }] }); assert.ok(pasa(), 'hija Neon');
   e.pon({ hijas: [{ address: 't9', agent: 'node', name: 'web', parent: T, state: 'live' }, { address: 't8', agent: 'agy.exe', name: 'neon', parent: 'tOTRO', state: 'live' },
     { address: 't7', agent: 'claude-code', parent: T, state: 'live', status: 'idle' }] }); assert.ok(!pasa(), 'servidor, hija ajena o agente ocioso');
   // Un subagente que solo queda en el transcript (sesión cerrada y reanudada) no retiene para siempre.
